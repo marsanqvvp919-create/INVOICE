@@ -45,6 +45,7 @@ import {
 } from '../types';
 import { generateShipmentsZip } from '../lib/pdf';
 import SearchableSelect from './SearchableSelect';
+import { todayLocal } from '../lib/date';
 
 interface BulkAllocationProps {
   products: Product[];
@@ -100,7 +101,7 @@ export default function BulkAllocation({
   // State
   const defaultW = warehouses.find(w => w.id === settings?.defaultWarehouseId) || warehouses.find(w => w.isDefault) || warehouses[0];
   const [warehouseId, setWarehouseId] = useState(defaultW?.id || '');
-  const [date, setDate] = useState(new Date().toISOString().substring(0, 10));
+  const [date, setDate] = useState(todayLocal());
   const [currency, setCurrency] = useState<'USD' | 'KRW' | 'JPY' | 'EUR'>('JPY');
   const [activeDraftId, setActiveDraftId] = useState<string | null>(null);
 
@@ -217,7 +218,7 @@ export default function BulkAllocation({
   // Internal load draft execution
   const executeLoadDraft = (draft: BulkDraft) => {
     setWarehouseId(draft.warehouseId || '');
-    setDate(draft.date || new Date().toISOString().substring(0, 10));
+    setDate(draft.date || todayLocal());
     setCurrency(draft.currency || 'JPY');
     setAllocatedClinics(draft.allocatedClinics || []);
     setActiveDraftId(draft.id);
