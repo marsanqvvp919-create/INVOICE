@@ -72,6 +72,7 @@ import {
 import { SAMPLE_CLINICS_MASTER, SAMPLE_PRODUCTS_MASTER } from '../data/sampleClinicProductData';
 import { db } from '../lib/firebase';
 import { collection, writeBatch, doc, addDoc, getDocs } from 'firebase/firestore';
+import { todayLocal } from '../lib/date';
 
 interface CsvInvoiceImporterProps {
   clinics: Clinic[];
@@ -207,7 +208,9 @@ export default function CsvInvoiceImporter({
   };
 
   const [selectedWarehouseId, setSelectedWarehouseId] = useState<string>(defaultWh.id);
-  const [shippingDate, setShippingDate] = useState<string>(new Date().toISOString().substring(0, 10));
+  const [shippingDate, setShippingDate] = useState<string>(todayLocal());
+  // 利用者が日付を手で選んだか（選んでいなければ、取込時に今日の日付へ更新する）
+  const [isShippingDateTouched, setIsShippingDateTouched] = useState(false);
   const [currency, setCurrency] = useState<'JPY' | 'USD' | 'KRW' | 'EUR'>('JPY');
 
   // Daily Issued Invoice Cache hook (auto-tracks browser localStorage cache for current shipping date)
@@ -353,6 +356,7 @@ export default function CsvInvoiceImporter({
 
   // Handle shipping date change and automatically re-sequence invoice numbers
   const handleShippingDateChange = (newDate: string) => {
+    setIsShippingDateTouched(true);
     setShippingDate(newDate);
     if (parseResult && parseResult.allocations.length > 0) {
       const resequenced = resequenceAllocationsForDate(
@@ -425,10 +429,18 @@ export default function CsvInvoiceImporter({
   };
 
   // Execute parsing when csvText or options change
-  const handleParseCsv = (textToParse: string = csvText, targetDate: string = shippingDate) => {
+  const handleParseCsv = (textToParse: string = csvText, dateArg?: string) => {
     if (!textToParse || !textToParse.trim()) {
       showToast('解析するCSVデータを入力またはアップロードしてください。', 'error');
       return;
+    }
+
+    // 画面を開いたまま日付が変わっても、手で選んでいなければ今日の日付で作成する
+    let targetDate = dateArg ?? shippingDate;
+    if (!dateArg && !isShippingDateTouched) {
+      const today = todayLocal();
+      if (today !== shippingDate) setShippingDate(today);
+      targetDate = today;
     }
 
     setIsParsing(true);

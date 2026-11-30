@@ -1,6 +1,7 @@
 import { Clinic, Product, Shipment, ShipmentItem, Warehouse, SystemSettings } from '../types';
 import { SAMPLE_CLINICS_MASTER } from '../data/sampleClinicProductData';
 import { resolveBatchInvoiceNumbers, formatStandardInvoiceNo, isValidInvoiceNumberString } from './invoiceSequence';
+import { todayLocal } from './date';
 
 export interface ParsedCsvRow {
   rawRowIndex: number;
@@ -357,6 +358,25 @@ export function findMatchingProduct(
 }
 
 /**
+ * インボイス番号の列かどうか（見出しは小文字化済み）。
+ * 「Invoice Date」「Invoice Value」など、番号ではない invoice 列は対象外にする。
+ */
+function isInvoiceNumberHeader(c: string): boolean {
+  const looksLikeInvoice =
+    c.includes('invoice number') || c.includes('invoice no') || c.includes('インボイス番号') ||
+    c.includes('請求書番号') || c.includes('請求番号') || c.includes('inv no') || c.includes('inv#') ||
+    (c.includes('invoice') && !c.includes('drive'));
+  if (!looksLikeInvoice) return false;
+  const notANumberColumn = /date|日付|日時|value|amount|金額|price|total|合計|currency|通貨|type|種別/.test(c);
+  return !notANumberColumn;
+}
+
+/** 2026/10/15・2026-10-15・2026.10.15 のような日付だけの値（インボイス番号ではない） */
+function isDateOnlyValue(v: string): boolean {
+  return /^\d{2,4}[\/\-.]\d{1,2}[\/\-.]\d{1,4}$/.test(v.trim());
+}
+
+/**
  * Core parsing and database matching engine according to user requirements:
  * 1. Column A: Clinic name (check DB, pull matched clinic details)
  * 2. Column B: Ignore CSV value! Pull recipient/doctor name strictly from DB
@@ -427,7 +447,7 @@ export function parseShippingCsv(
         hasClinic = true;
       } else if (c.includes('recipient') || c.includes('受取') || c.includes('宛名') || c.includes('医師') || c.includes('担当') || c.includes('ドクター')) {
         score++;
-      } else if (c.includes('invoice number') || c.includes('invoice no') || c.includes('インボイス番号') || c.includes('請求書番号') || c.includes('請求番号') || c.includes('inv no') || (c.includes('invoice') && !c.includes('drive'))) {
+      } else if (isInvoiceNumberHeader(c)) {
         score++;
       } else if (c.includes('packaging items') || c.includes('packaging') || c.includes('product name') || c.includes('product') || c.includes('品名') || c.includes('製剤名') || c.includes('製剤') || c.includes('商品名') || c.includes('商品') || (c.includes('item') && !c.includes('number') && !c.includes('no') && !c.includes('code') && !c.includes('sku') && !c.includes('count'))) {
         score++;
@@ -460,7 +480,7 @@ export function parseShippingCsv(
         clinicCol = idx;
       } else if (c.includes('recipient') || c.includes('受取') || c.includes('宛名') || c.includes('医師') || c.includes('担当') || c.includes('ドクター')) {
         recipientCol = idx;
-      } else if (c.includes('invoice number') || c.includes('invoice no') || c.includes('インボイス番号') || c.includes('請求書番号') || c.includes('請求番号') || c.includes('inv no') || c.includes('inv#') || (c.includes('invoice') && !c.includes('drive'))) {
+      } else if (isInvoiceNumberHeader(c)) {
         invoiceCol = idx;
       } else if (c.includes('item number') || c.includes('item no') || c.includes('sku') || c.includes('品番') || c.includes('商品コード')) {
         itemNoCol = idx;
@@ -515,7 +535,7 @@ export function parseShippingCsv(
       const paddedNum = String(clinicCounter).padStart(3, '0');
       const defaultGeneratedInvoiceNo = `${basePrefix}${dateStr}-${paddedNum}`;
       
-      const isColValidInvoiceNo = Boolean(invoiceCol >= 0 && colCVal && isValidInvoiceNumberString(colCVal));
+      const isColValidInvoiceNo = Boolean(invoiceCol >= 0 && colCVal && isValidInvoiceNumberString(colCVal) && !isDateOnlyValue(colCVal));
       const hasCsvInvoiceNo = isColValidInvoiceNo;
       const effectiveInvoiceNo = hasCsvInvoiceNo ? colCVal.trim() : defaultGeneratedInvoiceNo;
 
@@ -640,12 +660,13 @@ export function parseShippingCsv(
   let unmatchedProductsCount = 0;
 
   // Resequence and resolve invoice numbers with zero collision guarantee for the target date
-  const effectiveDate = targetShippingDate || new Date().toISOString().substring(0, 10);
+  const effectiveDate = targetShippingDate || todayLocal();
   const resolvedMap = resolveBatchInvoiceNumbers(
     allocations.map(a => ({
       id: a.id,
       csvInvoiceNo: (a.isInvoiceNoFromCsv && isValidInvoiceNumberString(a.csvIgnoredInvoiceNo)) ? a.csvIgnoredInvoiceNo : undefined,
-      existingInvoiceNo: isValidInvoiceNumberString(a.systemGeneratedInvoiceNo) ? a.systemGeneratedInvoiceNo : undefined
+      // 自動採番の仮番号（本日のUTC日付）は引き継がず、指定のインボイス日付で採番し直す
+      existingInvoiceNo: undefined
     })),
     effectiveDate,
     existingShipments || [],
@@ -711,7 +732,8 @@ export function resequenceAllocationsForDate(
     allocations.map(a => ({
       id: a.id,
       csvInvoiceNo: (a.isInvoiceNoFromCsv && !a.isCollisionAvoided && isValidInvoiceNumberString(a.csvIgnoredInvoiceNo)) ? a.csvIgnoredInvoiceNo : undefined,
-      existingInvoiceNo: isValidInvoiceNumberString(a.systemGeneratedInvoiceNo) ? a.systemGeneratedInvoiceNo : undefined
+      // CSVの番号や手入力した番号だけを残す。自動採番した番号は新しい日付で採番し直す
+      existingInvoiceNo: (a.isInvoiceNoFromCsv && isValidInvoiceNumberString(a.systemGeneratedInvoiceNo)) ? a.systemGeneratedInvoiceNo : undefined
     })),
     targetShippingDate,
     existingShipments,
@@ -752,7 +774,7 @@ export function convertAllocationsToShipments(
   shippingDate?: string,
   currency: 'JPY' | 'USD' | 'KRW' | 'EUR' = 'JPY'
 ): Shipment[] {
-  const targetDate = shippingDate || new Date().toISOString().substring(0, 10);
+  const targetDate = shippingDate || todayLocal();
 
   return allocations.map(alloc => {
     const clinicSnapshot: Partial<Clinic> = alloc.matchedClinic ? {

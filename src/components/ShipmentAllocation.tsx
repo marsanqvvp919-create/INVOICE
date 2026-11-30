@@ -27,6 +27,7 @@ import {
 } from '../types';
 import SearchableSelect from './SearchableSelect';
 import { generateInvoicePDF, loadJapaneseFont } from '../lib/pdf';
+import { todayLocal } from '../lib/date';
 
 interface ShipmentAllocationProps {
   products: Product[];
@@ -59,7 +60,7 @@ export default function ShipmentAllocation({
 }: ShipmentAllocationProps) {
   
   // States
-  const [date, setDate] = useState(new Date().toISOString().substring(0, 10));
+  const [date, setDate] = useState(todayLocal());
   const [warehouseId, setWarehouseId] = useState('');
   const [clinicId, setClinicId] = useState('');
   const [currency, setCurrency] = useState<'USD' | 'KRW' | 'JPY' | 'EUR'>('JPY');
